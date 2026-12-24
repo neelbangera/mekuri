@@ -3,3 +3,4 @@ node_modules/
 # Your own books. Never commit these.
 manga/
 .impeccable/hook.cache.json
+dist/

@@ -2,9 +2,9 @@ import { Calibration } from "./calibration.js";
 import { demoPages } from "./demo.js";
 import { GazeFilter, deserializeModel } from "./gaze-model.js";
 import { readFiles } from "./library.js";
-import { TiltDetector } from "./tilt.js";
+import { DEFAULT_HOLD_MS, TiltDetector } from "./tilt.js";
 import { Tracker } from "./tracker.js";
-import { DEFAULTS, TurnDetector } from "./turn-detector.js";
+import { DEFAULTS, TurnDetector, dwellFor } from "./turn-detector.js";
 
 const $ = (id) => document.getElementById(id);
 const MAX_PATIENCE = 3;
@@ -18,6 +18,7 @@ const SIZE_TOLERANCE_PX = 24;
 const settings = {
   rtl: DEFAULTS.rtl,
   patience: DEFAULTS.patience,
+  tiltHoldMs: DEFAULT_HOLD_MS,
   showGaze: false,
   glasses: false,
   doublePage: false,
@@ -32,6 +33,7 @@ try {
 }
 
 const detector = new TurnDetector(settings);
+const tiltDetector = new TiltDetector({ holdMs: settings.tiltHoldMs });
 
 function syncLayoutUI() {
   $("spread").classList.toggle("rtl", settings.rtl);
@@ -48,6 +50,7 @@ function changeSettings(changes) {
     ("rtl" in changes && changes.rtl !== settings.rtl);
   Object.assign(settings, changes);
   detector.configure({ rtl: settings.rtl, patience: settings.patience });
+  tiltDetector.holdMs = settings.tiltHoldMs;
   syncLayoutUI();
   try {
     localStorage.setItem("mekuri", JSON.stringify(settings));
@@ -352,8 +355,6 @@ let drift = { x: 0, y: 0 };
 let faceSeenAt = 0;
 let eyesReadAt = 0;
 
-const tiltDetector = new TiltDetector();
-
 /** Tilting left turns towards the left, as if pushing the page that way. */
 function onTilt({ t, tilt }) {
   if (tilt !== null) faceSeenAt = t;
@@ -635,12 +636,19 @@ addEventListener("resize", () => {
   }, 600);
 });
 
+function showWaits() {
+  $("tilt-hold-value").textContent = `${(settings.tiltHoldMs / 1000).toFixed(1)}s`;
+  // The eye wait follows reading pace, so quote it for a 10 second page.
+  $("patience-value").textContent = `about ${(dwellFor(settings, 10000) / 1000).toFixed(1)}s`;
+}
+
 $("open-settings").addEventListener("click", () => {
   document.querySelector(`[name=direction][value=${settings.rtl ? "rtl" : "ltr"}]`).checked = true;
   document.querySelector(`[name=layout][value=${settings.doublePage ? "double" : "single"}]`).checked = true;
   $("cover-offset").checked = settings.coverOffset;
   $("patience").value = settings.patience;
-  $("patience-value").textContent = `${settings.patience.toFixed(1)}×`;
+  $("tilt-hold").value = settings.tiltHoldMs / 1000;
+  showWaits();
   $("show-gaze").checked = settings.showGaze;
   $("glasses").checked = settings.glasses;
   $("settings").showModal();
@@ -651,10 +659,11 @@ $("settings").addEventListener("input", () => {
     doublePage: document.querySelector("[name=layout]:checked").value === "double",
     coverOffset: $("cover-offset").checked,
     patience: Number($("patience").value),
+    tiltHoldMs: Math.round(Number($("tilt-hold").value) * 1000),
     showGaze: $("show-gaze").checked,
     glasses: $("glasses").checked,
   });
-  $("patience-value").textContent = `${settings.patience.toFixed(1)}×`;
+  showWaits();
 });
 $("settings").addEventListener("close", beginReading);
 
@@ -674,5 +683,8 @@ addEventListener("pointermove", (event) => {
 // `npm start -- <folder>` hands the app a book to open. A plain web host has none.
 const response = await fetch("book.json").catch(() => null);
 const book = response?.ok ? await response.json().catch(() => null) : null;
-if (book && !pages.length)
+if (book?.archive) {
+  const file = await fetch("book/archive");
+  if (file.ok && !pages.length) await openFiles([new File([await file.blob()], book.name)]);
+} else if (book && !pages.length)
   openBook(book.pages.map((name, i) => ({ name, url: `book/${i}` })), book.name);

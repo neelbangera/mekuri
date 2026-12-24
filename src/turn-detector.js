@@ -61,6 +61,19 @@ export const SPREAD = {
   end: { u: 0.28, v: 0.62 },
 };
 
+/** How long to wait on the last panel after spending elsewhereMs on the rest. */
+export function dwellFor(settings, elsewhereMs, end = SINGLE.end) {
+  const s = { ...DEFAULTS, ...settings };
+  const endArea = end.u * (1 - end.v);
+  // If the rest of the page took this long, the last panel should take
+  // about its share of the area.
+  const expected = elsewhereMs * (endArea / (1 - endArea));
+  const wait = (s.baseDwellMs + s.paceWeight * expected) * s.patience;
+  // Someone who asks for more patience than usual gets a higher ceiling too.
+  const ceiling = s.maxDwellMs * Math.max(1, s.patience / DEFAULTS.patience);
+  return Math.min(ceiling, Math.max(s.graceMs, wait));
+}
+
 export class TurnDetector {
   constructor(settings = {}) {
     this.settings = { ...DEFAULTS, ...settings };
@@ -105,14 +118,7 @@ export class TurnDetector {
 
   /** Time the eyes must rest in the end zone before this page turns. */
   get requiredMs() {
-    const s = this.settings;
-    const { u, v } = this.layout.end;
-    const endArea = u * (1 - v);
-    // If the rest of the page took this long, the last panel should take
-    // about its share of the area.
-    const expected = this.elsewhereMs * (endArea / (1 - endArea));
-    const wait = (s.baseDwellMs + s.paceWeight * expected) * s.patience;
-    return Math.min(s.maxDwellMs, Math.max(s.graceMs, wait));
+    return dwellFor(this.settings, this.elsewhereMs, this.layout.end);
   }
 
   get armed() {

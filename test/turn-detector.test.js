@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TurnDetector } from "../src/turn-detector.js";
+import { TurnDetector, dwellFor } from "../src/turn-detector.js";
 import { CAMERAS, run } from "./simulate.js";
 
 const TOP_RIGHT = [0.8, 0.15];
@@ -133,4 +133,9 @@ test("endZone mirrors between RTL and LTR and narrows for spreads", () => {
   detector.configure({ rtl: false });
   assert.equal(detector.endZone.left, 0.72);
   assert.equal(detector.endZone.right, 1);
+});
+
+test("the whole patience slider changes the wait", () => {
+  const waits = [0.5, 1, 1.4, 2, 2.5, 3].map((patience) => dwellFor({ patience }, 10000));
+  waits.slice(1).forEach((wait, i) => assert.ok(wait > waits[i] + 100, waits.join()));
 });

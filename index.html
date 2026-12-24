@@ -105,10 +105,15 @@
         <label><input type="radio" name="layout" value="double"> Two-page spread</label>
       </fieldset>
       <label><input type="checkbox" id="cover-offset"> Keep first page solo in two-page mode</label>
+      <label class="stack" for="tilt-hold">
+        <span>Head mode: hold the tilt for <output id="tilt-hold-value" for="tilt-hold"></output></span>
+        <input type="range" id="tilt-hold" min="0.1" max="2" step="0.1">
+        <small>Raise this if pages turn when you didn't mean to.</small>
+      </label>
       <label class="stack" for="patience">
-        <span>Wait on the last panel <output id="patience-value" for="patience"></output></span>
+        <span>Eye and mouse mode: wait on the last panel for <output id="patience-value" for="patience"></output></span>
         <input type="range" id="patience" min="0.5" max="3" step="0.1">
-        <small>Raise this if pages turn before you finish.</small>
+        <small>For a page that takes 10 seconds to read. It waits less on quicker pages and more on slower ones.</small>
       </label>
       <label><input type="checkbox" id="glasses"> I wear glasses (dims pages to cut reflections)</label>
       <label><input type="checkbox" id="show-gaze"> Show gaze dot &amp; turn zone</label>

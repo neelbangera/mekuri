@@ -4,9 +4,9 @@ import { TiltDetector } from "../src/tilt.js";
 import { random } from "./synthetic-reader.js";
 
 // Plays [degrees, ms] steps at 30 frames a second and returns the turns made.
-function play(steps, noise = 0.8) {
+function play(steps, { noise = 0.8, ...options } = {}) {
   const rng = random(1);
-  const detector = new TiltDetector();
+  const detector = new TiltDetector(options);
   const turns = [];
   let t = 0;
   for (const [tilt, ms] of steps)
@@ -31,4 +31,11 @@ test("someone who sits with a crooked head still works", () => {
 
 test("slouching into a new posture costs at most one turn", () => {
   assert.deepEqual(play([[0, 1500], [16, 20000], [34, 900]]), [-1, -1]);
+});
+
+test("the hold time is adjustable, and a wobbly hold still counts", () => {
+  const holdMs = 2000;
+  assert.deepEqual(play([[0, 1500], [13, 1500], [0, 600]], { holdMs }), []);
+  assert.deepEqual(play([[0, 1500], [13, 2600], [0, 600]], { holdMs }), [-1]);
+  assert.deepEqual(play([[0, 1500], [18, 300]], { holdMs: 100 }), [-1]);
 });

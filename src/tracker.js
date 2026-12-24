@@ -8,7 +8,9 @@ const MODEL =
   "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 
 const CAMERA_ERRORS = {
-  NotAllowedError: "The camera is blocked. Allow it in your browser's site settings, then try again.",
+  NotAllowedError: globalThis.location?.protocol === "app:"
+    ? "The camera is blocked. Allow mekuri in System Settings, Privacy & Security, Camera, then reopen it."
+    : "The camera is blocked. Allow it in your browser's site settings, then try again.",
   NotFoundError: "No camera was found.",
   NotReadableError: "Another app is using the camera. Close it, then try again.",
 };

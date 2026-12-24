@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>A hands-free manga reader for your browser and your webcam.</b><br>
+  <b>A hands-free manga reader for your Mac or your browser.</b><br>
   Finish the last panel, or just tilt your head. The page turns.
 </p>
 
@@ -23,20 +23,44 @@
 
 ## Get started
 
-You need [Node](https://nodejs.org) 20.12 or newer. There is nothing to install or build.
+You need [Node](https://nodejs.org) 22.12 or newer to build the Mac app, or 20.12 or
+newer for the browser version.
+
+### Mac app
+
+<img src="docs/icon.png" alt="The mekuri app icon: a big red eye with speed lines." width="160" align="right">
+
+```sh
+npm install
+npm run app
+```
+
+Drag `dist/mekuri.app` into Applications and open it. Press <kbd>⌘</kbd> <kbd>O</kbd>
+to choose a CBZ, a ZIP or a folder of images.
+
+- Its own window and icon, with no terminal or browser.
+- Reopens your last book on the page you left.
+- Keeps recent books in the File menu.
+
+macOS asks for the camera the first time you use it. The app is about 250 MB and is
+signed only for the Mac that built it, so build it on each Mac you use.
+
+### In your browser
+
+There is nothing to install or build.
 
 ```sh
 npm start
 ```
 
 Open **http://localhost:8123** and drop in a CBZ, a ZIP, a folder or some images.
-No manga handy? Press **Read the demo**.
-
-To go straight to a book, pass its folder. Subfolders become chapters.
+To go straight to a book, pass its path. Subfolders become chapters.
 
 ```sh
 npm start -- "/path/to/manga"
 ```
+
+No manga handy? Press **Read the demo** in either version.
 
 ## Three ways to turn a page
 
@@ -65,6 +89,8 @@ patient from then on.
 - **Glasses aware.** It checks each lens for glare, can follow whichever eye it can
   see, and pauses if it can't see enough. **I wear glasses** in Settings dims the pages
   to cut reflections.
+- **Your timing.** In Settings, hold a tilt for anything from 0.1 to 2 seconds, or
+  choose how long to wait on the last panel.
 - **Shows its working.** Turn on the gaze dot and turn zone to see what it sees.
 
 ## Shortcuts
@@ -76,13 +102,14 @@ patient from then on.
 | <kbd>Home</kbd> <kbd>End</kbd> | First or last page | <kbd>C</kbd> | Re-centre your eyes |
 | <kbd>D</kbd> | One page or two | <kbd>R</kbd> | Recalibrate your eyes |
 | <kbd>F</kbd> | Full screen | <kbd>P</kbd> | Pause tracking |
+| <kbd>⌘</kbd> <kbd>O</kbd> | Open a book (Mac app) | | |
 
 ## Privacy
 
 **Your pages and webcam video never leave your computer.** There are no accounts
 and no analytics.
 
-The first time you use the camera, the page downloads
+When you turn on the camera, mekuri needs a connection to load
 [MediaPipe](https://ai.google.dev/edge/mediapipe) and its face model from jsDelivr
 and Google. MediaPipe can send usage metrics to Google, so a content security policy
 in `index.html` blocks connections to anywhere else.
@@ -105,7 +132,8 @@ CBR (RAR) files are not supported. Convert them to CBZ first.
 
 ## Under the hood
 
-Plain JavaScript modules, with no framework and no build step.
+Plain JavaScript modules, with no framework and no build step. The Mac app wraps the
+same files in [Electron](https://www.electronjs.org).
 
 | File | Job |
 | --- | --- |
@@ -114,11 +142,13 @@ Plain JavaScript modules, with no framework and no build step.
 | [`src/glare.js`](src/glare.js) | Spots reflections on glasses |
 | [`src/turn-detector.js`](src/turn-detector.js) | Decides when you have finished a page |
 | [`src/tilt.js`](src/tilt.js) | Turns head tilts into page turns |
+| [`app/main.js`](app/main.js) | The Mac app window, menus and camera permission |
 
 ```sh
 npm test                          # page turns, gaze model and simulated readers
 npm run simulate                  # table of early, late and missed turns
 npm install && npm run test:e2e   # the whole app in Chrome, with a drawn face as the webcam
+npm run test:app                  # the built Mac app, after npm run app
 ```
 
 ## Licence

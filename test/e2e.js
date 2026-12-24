@@ -312,6 +312,17 @@ const tests = {
     assert.equal(await counter(page), "3 / 5");
     await tilt(-18);
     assert.equal(await counter(page), "2 / 5");
+    // A longer hold set in Settings applies at once, and is remembered.
+    await page.click("#open-settings");
+    await page.fill("#tilt-hold", "1.5");
+    assert.equal(await page.textContent("#tilt-hold-value"), "1.5s");
+    await page.click("#settings .primary");
+    await sleep(1200);
+    await tilt(18);
+    assert.equal(await counter(page), "2 / 5", "ignored the longer hold");
+    await page.evaluate(() => { window.__face.roll = 18; });
+    assert.ok(await waitForPage(page, "3 / 5"), "long hold never turned");
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("mekuri")).tiltHoldMs), 1500);
     await page.click("#toggle-head");
     assert.equal(await page.evaluate(() => document.getElementById("camera").srcObject), null, "camera left on");
     return page;

@@ -3,12 +3,15 @@
 
 const TILT = 11; // degrees away from how the reader normally holds their head
 const RELEASE = 6; // back within this before another tilt counts
-const HOLD_MS = 250;
+const KEEP = 8; // a hold in progress survives wobbling down to this
+export const DEFAULT_HOLD_MS = 300;
 const LEARN_MS = 800; // finding the reader's normal angle
-const REBASE_MS = 3000; // a tilt held this long is a new posture, not a request
+const REBASE_MS = 3000; // a tilt kept this long after turning is a new posture, not a request
 
 export class TiltDetector {
-  constructor() {
+  /** holdMs is how long a tilt must last before the page turns. */
+  constructor({ holdMs = DEFAULT_HOLD_MS } = {}) {
+    this.holdMs = holdMs;
     this.reset();
   }
 
@@ -50,19 +53,19 @@ export class TiltDetector {
       this.side = side;
       this.heldMs = 0;
     }
-    if (Math.abs(away) < TILT && !this.fired) {
+    if (Math.abs(away) < (this.heldMs ? KEEP : TILT) && !this.fired) {
       this.heldMs = 0;
       return idle;
     }
     this.heldMs += dt;
-    if (this.heldMs > REBASE_MS) {
+    if (this.heldMs > this.holdMs + REBASE_MS) {
       this.rest = tilt;
       this.fired = false;
       this.heldMs = 0;
       return idle;
     }
     if (this.fired) return idle;
-    if (this.heldMs < HOLD_MS) return { turn: 0, side, progress: this.heldMs / HOLD_MS };
+    if (this.heldMs < this.holdMs) return { turn: 0, side, progress: this.heldMs / this.holdMs };
     this.fired = true;
     return { turn: side, side, progress: 1 };
   }
