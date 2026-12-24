@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-24T03:57:46.827Z",
+        "reason": "Claude decided: #page has no src in the markup because showPage() in src/main.js sets it in the same step that unhides the reader"
+      }
+    ]
+  }
+}

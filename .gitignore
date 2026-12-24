@@ -1,0 +1,5 @@
+node_modules/
+.DS_Store
+# Your own books. Never commit these.
+manga/
+.impeccable/hook.cache.json
