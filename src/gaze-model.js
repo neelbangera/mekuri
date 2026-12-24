@@ -1,9 +1,10 @@
 // Turns face landmarks into a point on the screen.
 //
-// Each frame becomes a short feature vector (where the irises sit inside the
-// eyes, plus head pose). Calibration records those vectors while the reader
-// looks at known dots, and ridge regression learns the mapping. Everything in
-// this file is plain maths with no DOM, so it can be tested without a camera.
+// Each frame becomes a compact feature vector (iris position inside each eye,
+// eyelid ratios, MediaPipe look blendshapes, mild quadratic terms, plus head
+// pose from the 3D transform matrix or 2D landmarks). Calibration records those
+// vectors while the reader looks at known dots, and dot-balanced ridge
+// regression learns a serialisable mapping. Plain maths, no DOM.
 
 // MediaPipe face mesh indices. Corners are ordered left to right in the image.
 const EYES = [
@@ -12,43 +13,94 @@ const EYES = [
 ];
 const FACE = { nose: 1, left: 234, right: 454, top: 10, bottom: 152 };
 
+export const MODEL_VERSION = 3;
+
 // How much each feature plausibly varies. Used as a floor when standardising:
 // a reader who holds perfectly still during calibration gives head features
 // almost no variance, and dividing by that would make later movement explode.
 const FEATURE_FLOOR = [
-  0.03, 0.02, 0.05, // first eye: iris across, iris down, openness
-  0.03, 0.02, 0.05, // second eye
-  0.15, 0.15, // look direction from blendshapes: across, down
-  0.03, 0.03, 0.05, // head yaw, pitch, roll
-  0.04, 0.04, 0.03, // face position and size in frame
+  0.03, 0.02, 0.05, 0.02, 0.08, // first eye: iris across/down, openness, upper lid, iris-in-lid
+  0.03, 0.02, 0.05, 0.02, 0.08, // second eye
+  0.15, 0.15,                   // look direction from blendshapes: across, down
+  0.006, 0.003, 0.004,          // binocular quadratic terms: avgX^2, avgY^2, avgX*avgY
+  0.06, 0.06, 0.06,             // head yaw, pitch, roll
+  0.05, 0.05, 0.04,             // head position and scale/depth
 ];
 
-const LAMBDAS = [0.3, 1, 3, 10, 30, 100, 300];
+// Ways of reading the face. Glasses can spoil one eye, the eyelids or both eyes,
+// so calibration tries each view and keeps whichever predicts unseen dots best.
+// Numbers are positions in the feature vector; `eyes` are the eyes it relies on.
+const POSE = [15, 16, 17, 18, 19, 20];
+const VIEWS = {
+  full: { eyes: [0, 1], use: FEATURE_FLOOR.map((_, i) => i) },
+  irises: { eyes: [0, 1], use: [0, 1, 5, 6, ...POSE] },
+  right: { eyes: [0], use: [0, 1, 2, 3, 4, ...POSE] },
+  left: { eyes: [1], use: [5, 6, 7, 8, 9, ...POSE] },
+  head: { eyes: [], use: POSE },
+};
+// A stand-in view is kept if it is nearly as good as the best one, or good
+// enough to read with: a miss under this share of the calibrated height.
+const STAND_IN = { ratio: 1.6, share: 0.2 };
+
+// Dot-balanced ridge regularisation grid (total weight = number of dots).
+const LAMBDAS = [0.02, 0.06, 0.2, 0.6, 2, 6, 20, 60];
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+function poseFromMatrix(m) {
+  // MediaPipe 4x4 transform matrix: detect column-major vs row-major translation.
+  const colMajor = Math.abs(m[14]) > Math.abs(m[11]);
+  const r00 = m[0];
+  const r10 = colMajor ? m[1] : m[4];
+  const r20 = colMajor ? m[2] : m[8];
+  const r21 = colMajor ? m[6] : m[9];
+  const r22 = m[10];
+  const tx = (colMajor ? m[12] : m[3]) / 100;
+  const ty = (colMajor ? m[13] : m[7]) / 100;
+  const tz = (colMajor ? m[14] : m[11]) / 100;
+  const yaw = Math.atan2(-r20, Math.hypot(r21, r22));
+  const pitch = Math.atan2(r21, r22);
+  const roll = Math.atan2(r10, r00);
+  if (![yaw, pitch, roll, tx, ty, tz].every(Number.isFinite)) return null;
+  return [yaw, pitch, roll, tx, ty, tz];
+}
 
 /**
  * @param landmarks 478 normalised points from FaceLandmarker
  * @param aspect video width / height, to undo the normalisation
  * @param shapes map of blendshape name to score
+ * @param matrix optional 16-float facialTransformationMatrix from FaceLandmarker
  */
-export function extractFeatures(landmarks, aspect, shapes = {}) {
+export function extractFeatures(landmarks, aspect, shapes = {}, matrix = null) {
   const at = (i) => ({ x: landmarks[i].x * aspect, y: landmarks[i].y });
   const features = [];
+  const eyeX = [];
+  const eyeY = [];
 
   for (const eye of EYES) {
     const a = at(eye.a);
     const b = at(eye.b);
     const iris = at(eye.iris);
-    const width = Math.hypot(b.x - a.x, b.y - a.y) || 1e-6;
-    const ex = { x: (b.x - a.x) / width, y: (b.y - a.y) / width };
-    const dx = iris.x - (a.x + b.x) / 2;
-    const dy = iris.y - (a.y + b.y) / 2;
     const top = at(eye.top);
     const bottom = at(eye.bottom);
-    features.push(
-      (dx * ex.x + dy * ex.y) / width,
-      (dy * ex.x - dx * ex.y) / width,
-      Math.hypot(bottom.x - top.x, bottom.y - top.y) / width,
-    );
+    const width = Math.hypot(b.x - a.x, b.y - a.y) || 1e-6;
+    const ex = { x: (b.x - a.x) / width, y: (b.y - a.y) / width };
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    const dx = iris.x - midX;
+    const dy = iris.y - midY;
+    const irisX = (dx * ex.x + dy * ex.y) / width;
+    const irisY = (dy * ex.x - dx * ex.y) / width;
+    const lidSpan = Math.hypot(bottom.x - top.x, bottom.y - top.y);
+    const openness = lidSpan / width;
+    // Upper-lid height relative to eye corners drops noticeably when looking down.
+    const upperLid = ((top.y - midY) * ex.x - (top.x - midX) * ex.y) / width;
+    const irisFromTop = (iris.y - top.y) * ex.x - (iris.x - top.x) * ex.y;
+    const irisLid = clamp(irisFromTop / Math.max(lidSpan, width * 0.08), -0.5, 1.5);
+
+    eyeX.push(irisX);
+    eyeY.push(irisY);
+    features.push(irisX, irisY, openness, upperLid, irisLid);
   }
 
   const s = (name) => shapes[name] ?? 0;
@@ -59,21 +111,31 @@ export function extractFeatures(landmarks, aspect, shapes = {}) {
       s("eyeLookUpLeft") - s("eyeLookUpRight")) / 2,
   );
 
-  const nose = at(FACE.nose);
-  const left = at(FACE.left);
-  const right = at(FACE.right);
-  const top = at(FACE.top);
-  const bottom = at(FACE.bottom);
-  const faceWidth = Math.hypot(right.x - left.x, right.y - left.y) || 1e-6;
-  const faceHeight = Math.hypot(bottom.x - top.x, bottom.y - top.y) || 1e-6;
-  features.push(
-    (nose.x - (left.x + right.x) / 2) / faceWidth,
-    (nose.y - (top.y + bottom.y) / 2) / faceHeight,
-    Math.atan2(right.y - left.y, right.x - left.x),
-    (left.x + right.x) / 2,
-    (top.y + bottom.y) / 2,
-    faceWidth,
-  );
+  // Mild binocular quadratic terms capture eyeball-to-screen curvature.
+  const avgX = (eyeX[0] + eyeX[1]) / 2;
+  const avgY = (eyeY[0] + eyeY[1]) / 2;
+  features.push(avgX * avgX, avgY * avgY, avgX * avgY);
+
+  const pose3d = matrix?.length === 16 ? poseFromMatrix(matrix) : null;
+  if (pose3d) {
+    features.push(...pose3d);
+  } else {
+    const nose = at(FACE.nose);
+    const left = at(FACE.left);
+    const right = at(FACE.right);
+    const top = at(FACE.top);
+    const bottom = at(FACE.bottom);
+    const faceWidth = Math.hypot(right.x - left.x, right.y - left.y) || 1e-6;
+    const faceHeight = Math.hypot(bottom.x - top.x, bottom.y - top.y) || 1e-6;
+    features.push(
+      (nose.x - (left.x + right.x) / 2) / faceWidth,
+      (nose.y - (top.y + bottom.y) / 2) / faceHeight,
+      Math.atan2(right.y - left.y, right.x - left.x),
+      (left.x + right.x) / 2,
+      (top.y + bottom.y) / 2,
+      faceWidth,
+    );
+  }
   return features;
 }
 
@@ -119,50 +181,75 @@ function solve(A, bx, by) {
   return { x, y };
 }
 
-function fitRidge(samples, lambda) {
-  const n = samples.length;
-  const d = samples[0].features.length;
-  const mean = new Array(d).fill(0);
-  for (const s of samples) s.features.forEach((f, i) => (mean[i] += f / n));
-  const variance = new Array(d).fill(0);
-  for (const s of samples)
-    s.features.forEach((f, i) => (variance[i] += (f - mean[i]) ** 2 / n));
-  const scale = variance.map((v, i) =>
-    Math.max(Math.sqrt(v), FEATURE_FLOOR[i] ?? 1e-3),
-  );
-  const mx = samples.reduce((sum, s) => sum + s.x, 0) / n;
-  const my = samples.reduce((sum, s) => sum + s.y, 0) / n;
-
-  const A = Array.from({ length: d }, () => new Array(d).fill(0));
-  const bx = new Array(d).fill(0);
-  const by = new Array(d).fill(0);
-  for (const s of samples) {
-    const z = s.features.map((f, i) => (f - mean[i]) / scale[i]);
-    for (let i = 0; i < d; i++) {
-      for (let j = 0; j < d; j++) A[i][j] += z[i] * z[j];
-      bx[i] += z[i] * (s.x - mx);
-      by[i] += z[i] * (s.y - my);
-    }
-  }
-  for (let i = 0; i < d; i++) A[i][i] += lambda;
-  const w = solve(A, bx, by);
-
+function makePredictor({ use, mean, scale, mx, my, wx, wy }) {
+  const d = use.length;
   return (features) => {
     let x = mx;
     let y = my;
     for (let i = 0; i < d; i++) {
-      const z = (features[i] - mean[i]) / scale[i];
-      x += w.x[i] * z;
-      y += w.y[i] * z;
+      const z = (features[use[i]] - mean[i]) / scale[i];
+      x += wx[i] * z;
+      y += wy[i] * z;
     }
     return { x, y };
   };
 }
 
-// Drop blinks and glances away from one dot's worth of samples.
-function cleanGroup(group) {
-  const blink = median(group.map((s) => s.blink ?? 0));
-  const open = group.filter((s) => (s.blink ?? 0) <= blink + 0.2);
+// Dot-balanced ridge regression: every calibration dot has equal total weight
+// (1.0), so frame-rate variations never skew calibration or regularisation.
+function fitRidgeParams(groups, lambda, use) {
+  const weighted = [];
+  for (const group of groups) {
+    const w = 1 / group.length;
+    for (const sample of group)
+      weighted.push({ x: sample.x, y: sample.y, w, features: use.map((i) => sample.features[i]) });
+  }
+  const totalW = groups.length;
+  const d = weighted[0].features.length;
+  const mean = new Array(d).fill(0);
+  for (const s of weighted)
+    for (let i = 0; i < d; i++) mean[i] += (s.features[i] * s.w) / totalW;
+
+  const variance = new Array(d).fill(0);
+  for (const s of weighted)
+    for (let i = 0; i < d; i++)
+      variance[i] += ((s.features[i] - mean[i]) ** 2 * s.w) / totalW;
+
+  const scale = variance.map((v, i) =>
+    Math.max(Math.sqrt(v), FEATURE_FLOOR[use[i]]),
+  );
+  const mx = weighted.reduce((sum, s) => sum + s.x * s.w, 0) / totalW;
+  const my = weighted.reduce((sum, s) => sum + s.y * s.w, 0) / totalW;
+
+  const A = Array.from({ length: d }, () => new Array(d).fill(0));
+  const bx = new Array(d).fill(0);
+  const by = new Array(d).fill(0);
+  for (const s of weighted) {
+    const z = s.features.map((f, i) => (f - mean[i]) / scale[i]);
+    for (let i = 0; i < d; i++) {
+      const zw = z[i] * s.w;
+      for (let j = 0; j < d; j++) A[i][j] += zw * z[j];
+      bx[i] += zw * (s.x - mx);
+      by[i] += zw * (s.y - my);
+    }
+  }
+  for (let i = 0; i < d; i++) A[i][i] += lambda;
+  const w = solve(A, bx, by);
+  return { use, mean, scale, mx, my, wx: w.x, wy: w.y };
+}
+
+/** Drop blinks, residual saccade settling, and glances away from one dot's samples. */
+export function cleanSamples(group) {
+  if (!group.length) return [];
+  // Trim the first two frames when enough exist, in case the eye was still arriving.
+  const settled = group.length >= 8 ? group.slice(2) : group;
+  const blink = median(settled.map((s) => s.blink ?? 0));
+  const strict = settled.filter((s) => (s.blink ?? 0) <= Math.min(0.75, blink + 0.18));
+  const open = strict.length >= 4
+    ? strict
+    : settled.filter((s) => (s.blink ?? 0) <= blink + 0.2);
+  if (!open.length) return settled;
+
   const d = open[0].features.length;
   const centre = Array.from({ length: d }, (_, i) =>
     median(open.map((s) => s.features[i])),
@@ -175,50 +262,118 @@ function cleanGroup(group) {
       ),
     );
   const distances = open.map(distance);
-  const limit = Math.max(1, 3 * median(distances));
-  return open.filter((_, i) => distances[i] <= limit);
+  const limit = Math.max(1, 2.8 * median(distances));
+  const kept = open.filter((_, i) => distances[i] <= limit);
+  return kept.length >= 3 ? kept : open;
 }
 
-/**
- * Learns features -> screen position.
- * @param groups one entry per calibration dot: { x, y, samples: [{features, blink}] }
- * @returns { predict, errorPx, blinkLimit }. errorPx is the median miss on dots
- *   the model was not shown, so it is an honest estimate and not a training fit.
- */
-export function calibrate(groups) {
-  const usable = groups
+// Leave-one-dot-out error for one view, at its best regularisation.
+function fitView(name, groups, clear) {
+  const { eyes, use } = VIEWS[name];
+  const dots = groups
+    .map((g) => ({
+      ...g,
+      samples: clear ? g.samples.filter((s) => !eyes.some((e) => s.glare?.[e])) : g.samples,
+    }))
     .filter((g) => g.samples.length >= 5)
-    .map((g) =>
-      cleanGroup(g.samples).map((s) => ({ ...s, x: g.x, y: g.y })),
-    );
-  if (usable.length < 5)
-    throw new Error("Could not see your eyes for enough of the dots.");
+    .map((g) => cleanSamples(g.samples).map((s) => ({ ...s, x: g.x, y: g.y })))
+    .filter((g) => g.length >= 3);
+  if (dots.length < 5 || (clear && dots.length < groups.length * 0.75)) return null;
+
+  // Glare tends to hide the same part of the screen each time. Charge for the
+  // dots a view never saw, so it cannot win by skipping the hard ones.
+  const seen = new Set(dots.map((d) => `${d[0].x},${d[0].y}`));
+  const cx = median(groups.map((g) => g.x));
+  const cy = median(groups.map((g) => g.y));
+  const unseen = groups
+    .filter((g) => !seen.has(`${g.x},${g.y}`))
+    .map((g) => Math.hypot(g.x - cx, g.y - cy));
 
   let best = null;
   for (const lambda of LAMBDAS) {
-    const errors = usable.map((held, i) => {
-      const predict = fitRidge(usable.filter((_, j) => j !== i).flat(), lambda);
+    const errors = dots.map((held, i) => {
+      const predict = makePredictor(fitRidgeParams(dots.filter((_, j) => j !== i), lambda, use));
       const points = held.map((s) => predict(s.features));
       return Math.hypot(
         median(points.map((p) => p.x)) - held[0].x,
         median(points.map((p) => p.y)) - held[0].y,
       );
-    });
+    }).concat(unseen);
     const score = errors.reduce((a, b) => a + b, 0) / errors.length;
-    if (!best || score < best.score)
-      best = { lambda, score, errorPx: median(errors) };
+    if (!best || score < best.score) best = { lambda, score, errorPx: median(errors) };
   }
+  // Eyes that must be free of glare for this view to be trusted later. If it
+  // learned from a flared eye, the tracker was inferring that eye from the other
+  // one, so whichever eyes were clear during calibration have to stay clear.
+  const all = groups.flatMap((g) => g.samples);
+  const wasClear = (e) => all.filter((s) => s.glare?.[e]).length < all.length / 4;
+  const needs = clear ? eyes : eyes.length ? [0, 1].filter(wasClear) : [];
+  return { name, needs, ...best, ...fitRidgeParams(dots, best.lambda, use) };
+}
+
+function makeModel(data) {
+  const views = data.views.map((view) => ({ ...view, predict: makePredictor(view) }));
+  return {
+    /** Null when reflections hide every eye this reader's calibration can use. */
+    predict(features, glare = [false, false]) {
+      const view = views.find((v) => !v.needs.some((e) => glare?.[e]));
+      return view ? view.predict(features) : null;
+    },
+    view: views[0].name,
+    errorPx: data.errorPx,
+    blinkLimit: data.blinkLimit,
+    data,
+  };
+}
+
+/**
+ * Learns features -> screen position.
+ * @param groups one entry per calibration dot:
+ *   { x, y, samples: [{features, blink, glare: [right, left]}] }
+ * @returns { predict, view, errorPx, blinkLimit, data }. errorPx is the median
+ *   miss on dots the model was not shown. Picking the best of a few views makes
+ *   it slightly optimistic.
+ */
+export function calibrate(groups) {
+  const views = Object.keys(VIEWS)
+    // Learn from glare-free frames where there are enough, otherwise from all.
+    .map((name) => fitView(name, groups, true) ?? fitView(name, groups, false))
+    .filter(Boolean)
+    .sort((a, b) => a.score - b.score);
+  if (!views.length)
+    throw new Error("Could not see your eyes for enough of the dots.");
 
   // Looking down narrows the eyes and raises the blink score, so the cut-off
   // has to sit above whatever this reader's eyes do at the bottom of the screen.
   const highest = Math.max(
-    ...usable.map((g) => median(g.map((s) => s.blink ?? 0))),
+    ...groups
+      .filter((g) => g.samples.length >= 5)
+      .map((g) => median(cleanSamples(g.samples).map((s) => s.blink ?? 0))),
   );
-  return {
-    predict: fitRidge(usable.flat(), best.lambda),
-    errorPx: best.errorPx,
+  const ys = groups.map((g) => g.y);
+  const limit = Math.max(
+    views[0].score * STAND_IN.ratio,
+    (Math.max(...ys) - Math.min(...ys)) * STAND_IN.share,
+  );
+  return makeModel({
+    version: MODEL_VERSION,
+    views: views.filter((v) => v.score <= limit),
+    errorPx: views[0].errorPx,
     blinkLimit: Math.min(0.95, Math.max(0.55, highest + 0.15)),
-  };
+  });
+}
+
+/** Rebuilds a calibrated model from JSON saved in localStorage, or null if invalid. */
+export function deserializeModel(data) {
+  if (data?.version !== MODEL_VERSION || !Array.isArray(data.views) || !data.views.length) return null;
+  if (![data.errorPx, data.blinkLimit].every(Number.isFinite)) return null;
+  const valid = data.views.every((v) =>
+    VIEWS[v?.name] && Array.isArray(v.needs) &&
+    [v.use, v.mean, v.scale, v.wx, v.wy].every(
+      (a) => Array.isArray(a) && a.length === VIEWS[v.name].use.length && a.every(Number.isFinite),
+    ) &&
+    Number.isFinite(v.mx) && Number.isFinite(v.my));
+  return valid ? makeModel(data) : null;
 }
 
 /** One Euro filter: steady while the eye rests, quick when it jumps. */
@@ -248,5 +403,68 @@ export class OneEuro {
     const a = alpha(this.minCutoff + this.beta * Math.abs(this.speed));
     this.value += a * (value - this.value);
     return this.value;
+  }
+}
+
+/**
+ * Smooths normalised gaze coordinates while suppressing blink-edge eyelid spikes
+ * and single-frame tracker glitches.
+ */
+export class GazeFilter {
+  constructor({
+    minCutoff = 1.2,
+    beta = 3,
+    dCutoff = 1,
+    blinkCooldownMs = 110,
+    maxJump = 0.55,
+  } = {}) {
+    this.fx = new OneEuro({ minCutoff, beta, dCutoff });
+    this.fy = new OneEuro({ minCutoff, beta, dCutoff });
+    this.blinkCooldownMs = blinkCooldownMs;
+    this.maxJump = maxJump;
+    this.reset();
+  }
+
+  reset() {
+    this.fx.reset();
+    this.fy.reset();
+    this.prevBlink = 0;
+    this.lastBlinkT = -Infinity;
+    this.pendingSpike = null;
+  }
+
+  /** @param sample { t, x, y, blink, blinkLimit } in normalised screen fractions (0..1) */
+  next({ t, x, y, blink = 0, blinkLimit = 0.7 }) {
+    const blinkRise = blink - this.prevBlink;
+    this.prevBlink = blink;
+
+    if (x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) {
+      this.pendingSpike = null;
+      return { x: null, y: null };
+    }
+
+    // Full blink or rapidly closing upper lid (which drags the tracked iris downward).
+    if (blink > blinkLimit || (blink > blinkLimit * 0.65 && blinkRise > 0.12)) {
+      this.lastBlinkT = t;
+      this.pendingSpike = null;
+      return { x: null, y: null };
+    }
+
+    // Brief cooldown while the upper lid re-opens after a blink.
+    if (t - this.lastBlinkT < this.blinkCooldownMs) {
+      this.pendingSpike = null;
+      return { x: null, y: null };
+    }
+
+    // Require two consecutive frames before accepting an extreme teleport jump.
+    if (this.fx.value !== null) {
+      const jump = Math.hypot(x - this.fx.value, y - this.fy.value);
+      if (jump > this.maxJump && !this.pendingSpike) {
+        this.pendingSpike = { x, y, t };
+        return { x: this.fx.value, y: this.fy.value };
+      }
+    }
+    this.pendingSpike = null;
+    return { x: this.fx.next(x, t), y: this.fy.next(y, t) };
   }
 }

@@ -116,3 +116,21 @@ test("simulated readers: left to right matches right to left", () => {
   const result = run({ layout: "sixGrid", settings: { rtl: false }, ...CAMERAS["typical webcam"] });
   assert.ok(result.early <= 0.1 && result.missed <= 0.03, JSON.stringify(result));
 });
+
+test("post-turn bottom-left carryover moving up does not fake downward travel", () => {
+  const detector = new TurnDetector();
+  // Eyes linger at previous page's bottom-left for 350ms, then jump up to top-right.
+  play(detector, [[LAST, 350], [TOP_RIGHT, 1900]]);
+  assert.equal(detector.armed, false, "upward jump should not arm the page");
+});
+
+test("endZone mirrors between RTL and LTR and narrows for spreads", () => {
+  const detector = new TurnDetector({ rtl: true });
+  assert.equal(detector.endZone.left, 0);
+  assert.equal(detector.endZone.right, 0.5);
+  detector.startPage({ spread: true });
+  assert.equal(detector.endZone.right, 0.28);
+  detector.configure({ rtl: false });
+  assert.equal(detector.endZone.left, 0.72);
+  assert.equal(detector.endZone.right, 1);
+});

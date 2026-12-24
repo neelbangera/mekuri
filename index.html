@@ -42,34 +42,52 @@
   </main>
 
   <main id="reader" hidden>
-    <div id="stage"><img id="page" alt=""></div>
+    <div id="stage">
+      <div id="spread">
+        <img id="page" alt="">
+        <img id="page-next" alt="" hidden>
+      </div>
+    </div>
+    <div id="end-zone" aria-hidden="true" hidden></div>
     <svg id="ring" viewBox="0 0 44 44" aria-hidden="true">
       <circle class="track" cx="22" cy="22" r="18"/>
       <circle class="fill" cx="22" cy="22" r="18" pathLength="100"/>
     </svg>
     <div id="gaze-dot" aria-hidden="true" hidden></div>
-    <nav id="bar" aria-label="Reader">
-      <button id="close-book">Close</button>
-      <span id="counter"></span>
-      <select id="chapters" aria-label="Chapter" hidden></select>
-      <span class="spacer"></span>
-      <span id="status" role="status">Eyes off</span>
-      <button id="toggle-eyes" class="primary">Use my eyes</button>
-      <button id="recentre" hidden>Re-centre</button>
-      <button id="toggle-mouse" aria-pressed="false">Use my mouse</button>
-      <button id="open-settings">Settings</button>
-    </nav>
+    <div id="bar-wrap">
+      <input type="range" id="scrubber" min="1" max="1" value="1" aria-label="Jump to page">
+      <nav id="bar" aria-label="Reader">
+        <button id="close-book">Close</button>
+        <span id="counter"></span>
+        <select id="chapters" aria-label="Chapter" hidden></select>
+        <button id="toggle-layout" aria-pressed="false" title="Toggle two-page spread (D)">Single</button>
+        <span class="spacer"></span>
+        <span id="status" role="status">Eyes off</span>
+        <button id="toggle-eyes" class="primary">Use my eyes</button>
+        <button id="toggle-head" title="Turn pages by tilting your head (H)">Use my head</button>
+        <button id="recentre" hidden>Re-centre</button>
+        <button id="recalibrate" hidden>Recalibrate</button>
+        <button id="toggle-mouse" aria-pressed="false">Use my mouse</button>
+        <button id="open-settings">Settings</button>
+      </nav>
+    </div>
   </main>
 
   <div id="calibration" role="dialog" aria-modal="true" aria-labelledby="cal-title" hidden>
     <div class="cal-card">
       <h2 id="cal-title"></h2>
+      <div class="cal-preview" id="cal-preview-wrap" hidden>
+        <video id="cal-preview" playsinline muted autoplay></video>
+        <span id="cal-face-badge" data-state="warn">Looking for your face…</span>
+      </div>
       <p id="cal-text"></p>
       <div class="cal-actions">
         <button id="cal-go" class="primary"></button>
+        <button id="cal-retry" hidden>Try again</button>
         <button id="cal-cancel">Cancel</button>
       </div>
     </div>
+    <div id="cal-progress" hidden></div>
     <div id="cal-dot" hidden></div>
   </div>
 
@@ -81,13 +99,20 @@
         <label><input type="radio" name="direction" value="rtl"> Right to left</label>
         <label><input type="radio" name="direction" value="ltr"> Left to right</label>
       </fieldset>
+      <fieldset>
+        <legend>Page layout</legend>
+        <label><input type="radio" name="layout" value="single"> Single page</label>
+        <label><input type="radio" name="layout" value="double"> Two-page spread</label>
+      </fieldset>
+      <label><input type="checkbox" id="cover-offset"> Keep first page solo in two-page mode</label>
       <label class="stack" for="patience">
         <span>Wait on the last panel <output id="patience-value" for="patience"></output></span>
         <input type="range" id="patience" min="0.5" max="3" step="0.1">
         <small>Raise this if pages turn before you finish.</small>
       </label>
-      <label><input type="checkbox" id="show-gaze"> Show where it thinks I'm looking</label>
-      <p class="keys"><kbd>←</kbd> <kbd>→</kbd> turn pages, <kbd>Space</kbd> next, <kbd>P</kbd> pause, <kbd>C</kbd> re-centre, <kbd>F</kbd> full screen</p>
+      <label><input type="checkbox" id="glasses"> I wear glasses (dims pages to cut reflections)</label>
+      <label><input type="checkbox" id="show-gaze"> Show gaze dot &amp; turn zone</label>
+      <p class="keys"><kbd>←</kbd> <kbd>→</kbd> turn pages, <kbd>Space</kbd> next, <kbd>D</kbd> spread, <kbd>H</kbd> head tilt, <kbd>P</kbd> pause, <kbd>C</kbd> re-centre, <kbd>R</kbd> recalibrate, <kbd>F</kbd> full screen</p>
       <button class="primary">Done</button>
     </form>
   </dialog>

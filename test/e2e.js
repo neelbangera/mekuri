@@ -40,7 +40,7 @@ async function waitForPage(page, label, ms = 8000) {
     if (Date.now() - started > ms) return null;
     await sleep(30);
   }
-  return Date.now() - started;
+  return Math.max(1, Date.now() - started); // never 0, which would read as a failure
 }
 
 // Looks at a point given as fractions of the comic page.
@@ -241,16 +241,105 @@ const tests = {
     await page.waitForFunction(() => /last page/.test(document.getElementById("toast").textContent));
     assert.equal(await counter(page), "5 / 5");
 
-    // Re-centre works, and a resize asks for a fresh calibration.
+    // Re-centre works, saved calibration reloads instantly, and resize asks for a fresh calibration.
     await page.keyboard.press("c");
     await page.waitForSelector("#calibration", { state: "visible" });
     await page.waitForSelector("#calibration", { state: "hidden", timeout: 8000 });
+
+    // Turning eyes off and back on reuses saved calibration for the same window size.
+    await page.click("#toggle-eyes");
+    await page.waitForFunction(() => document.getElementById("status").textContent === "Eyes off");
+    await page.click("#toggle-eyes");
+    await page.waitForFunction(() => /Loaded saved calibration/.test(document.getElementById("toast").textContent));
+    assert.equal(await page.evaluate(() => document.getElementById("calibration").hidden), true);
+
     await page.setViewportSize({ width: 1200, height: 800 });
     await page.waitForFunction(() => document.getElementById("cal-title").offsetParent &&
       document.getElementById("cal-title").textContent.startsWith("Teach"));
+    // Live camera preview is visible in calibration intro.
+    assert.equal(await page.evaluate(() => document.getElementById("cal-preview-wrap").hidden), false);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.getElementById("status").textContent === "Eyes off");
     assert.equal(await page.evaluate(() => document.getElementById("camera").srcObject), null, "camera left on");
+    return page;
+  },
+
+  async "glare on one lens is noticed and the other eye still works"() {
+    const page = await open();
+    await page.evaluate(() => { window.__face.glare = [true, false]; });
+    await page.click("#open-demo");
+    await page.click("#toggle-eyes");
+    await page.waitForFunction(() => /Glare on your right lens/.test(document.getElementById("cal-face-badge").textContent));
+    await page.click("#cal-cancel");
+    const { verdict, detail } = await startEyes(page);
+    console.log(`    ${verdict}: ${detail.replaceAll("\n", " ")}`);
+    assert.match(verdict, /works well|Good enough/);
+    assert.match(detail, /glare on your right lens/);
+    await page.click("#cal-go");
+    for (const [u, v] of [[0.8, 0.1], [0.3, 0.15], [0.8, 0.45], [0.25, 0.5], [0.85, 0.75]]) {
+      await look(page, u, v);
+      await sleep(600);
+    }
+    assert.equal(await counter(page), "1 / 5");
+    await look(page, 0.22, 0.85);
+    assert.ok(await waitForPage(page, "2 / 5"), "did not turn");
+    // Both lenses gone: say so, and do not turn on guesses.
+    await page.evaluate(() => { window.__face.glare = [true, true]; });
+    await page.waitForFunction(() => /Glare on your glasses/.test(document.getElementById("status").textContent));
+    await sleep(2500);
+    assert.equal(await counter(page), "2 / 5");
+    return page;
+  },
+
+  async "tilting the head turns pages both ways, through glare"() {
+    const page = await open();
+    await page.evaluate(() => { window.__face.glare = [true, true]; });
+    await page.click("#open-demo");
+    await page.click("#toggle-head");
+    await page.waitForFunction(() => /Tilt your head/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+    await sleep(1500);
+    // Leaning towards the reader's left shoulder lowers the right of the picture.
+    const tilt = async (roll) => {
+      await page.evaluate((r) => { window.__face.roll = r; }, roll);
+      await sleep(900);
+      await page.evaluate(() => { window.__face.roll = 0; });
+      await sleep(700);
+    };
+    assert.equal(await counter(page), "1 / 5");
+    await tilt(18);
+    assert.equal(await counter(page), "2 / 5");
+    await tilt(18);
+    assert.equal(await counter(page), "3 / 5");
+    await tilt(-18);
+    assert.equal(await counter(page), "2 / 5");
+    await page.click("#toggle-head");
+    assert.equal(await page.evaluate(() => document.getElementById("camera").srcObject), null, "camera left on");
+    return page;
+  },
+
+  async "two-page spread mode pairs portrait pages, skips wide spreads, and scrubs"() {
+    const page = await open({ face: false });
+    await page.click("#open-demo");
+    await waitForPage(page, "1 / 5");
+    await page.click("#toggle-layout");
+    // Cover offset keeps page 1 solo.
+    assert.equal(await counter(page), "1 / 5");
+    assert.equal(await page.evaluate(() => document.getElementById("page-next").hidden), true);
+    // Turning forward shows pages 2–3 paired.
+    await page.keyboard.press("ArrowLeft");
+    assert.ok(await waitForPage(page, "2–3 / 5"), `counter was ${await counter(page)}`);
+    assert.equal(await page.evaluate(() => document.getElementById("page-next").hidden), false);
+    // Page 4 of the demo is a wide spread, so it stays solo.
+    await page.keyboard.press("ArrowLeft");
+    assert.ok(await waitForPage(page, "4 / 5"), `counter was ${await counter(page)}`);
+    assert.equal(await page.evaluate(() => document.getElementById("page-next").hidden), true);
+    // Jumping via the scrubber moves straight to page 5.
+    await page.evaluate(() => {
+      const s = document.getElementById("scrubber");
+      s.value = "5";
+      s.dispatchEvent(new Event("input"));
+    });
+    assert.ok(await waitForPage(page, "5 / 5"));
     return page;
   },
 

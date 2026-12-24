@@ -3,7 +3,7 @@
 // real face tracker can be tested without a person or a camera.
 export function installSyntheticFace() {
   window.__look = { x: innerWidth / 2, y: innerHeight / 2 };
-  window.__face = { visible: true, shut: false, dx: 0, dy: 0 };
+  window.__face = { visible: true, shut: false, dx: 0, dy: 0, glare: [], roll: 0 };
 
   const canvas = document.createElement("canvas");
   canvas.width = 1280;
@@ -83,6 +83,7 @@ export function installSyntheticFace() {
         640 + window.__face.dx + Math.sin(sway * 0.7) * 2,
         350 + window.__face.dy + Math.cos(sway * 0.9) * 2,
       );
+      g.rotate((window.__face.roll * Math.PI) / 180);
       ellipse(0, -30, 188, 232, "#2d1a12"); // hair
       g.fillStyle = "#c98f70";
       g.fillRect(-62, 150, 124, 160); // neck
@@ -98,6 +99,10 @@ export function installSyntheticFace() {
       glow(85, 75, 55, "rgba(220,110,90,0.35)");
       eye(-66, -10, -1);
       eye(66, -10, 1);
+      // Reflections on glasses: [the reader's right lens, their left lens].
+      [-66, 66].forEach((x, i) => {
+        if (window.__face.glare[i]) ellipse(x + 4, -8, 30, 17, "rgba(250,252,255,0.96)", -0.3);
+      });
       glow(20, 40, 38, "rgba(120,65,45,0.4)"); // nose
       glow(0, 60, 24, "rgba(255,225,205,0.8)");
       ellipse(-15, 76, 8, 5, "#7a4433");

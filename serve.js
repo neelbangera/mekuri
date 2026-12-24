@@ -65,7 +65,7 @@ export async function serve(port = 0, folder = null) {
   });
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const folder = process.argv[2] ? resolve(process.argv[2]) : null;
   const server = await serve(Number(process.env.PORT ?? 8123), folder);
   console.log(`mekuri is at http://localhost:${server.address().port}`);
