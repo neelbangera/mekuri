@@ -9,7 +9,10 @@ import { _electron } from "playwright-core";
 import { zipSync } from "../vendor/fflate.js";
 import { installSyntheticFace } from "./synthetic-face.js";
 
-const executablePath = fileURLToPath(new URL("../dist/mekuri.app/Contents/MacOS/mekuri", import.meta.url));
+// APP=/path/to/mekuri.app tests another copy, such as one inside a disk image.
+const executablePath = process.env.APP
+  ? join(process.env.APP, "Contents/MacOS/mekuri")
+  : fileURLToPath(new URL("../dist/mekuri.app/Contents/MacOS/mekuri", import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), "mekuri-app-"));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const launch = async () => {

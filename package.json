@@ -11,6 +11,7 @@
     "simulate": "node test/simulate.js",
     "test:e2e": "node test/e2e.js",
     "app": "node app/build.js",
+    "dmg": "node app/build.js --dmg",
     "app:dev": "electron .",
     "test:app": "node test/app.js"
   },

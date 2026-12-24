@@ -23,31 +23,42 @@
 
 ## Get started
 
-You need [Node](https://nodejs.org) 22.12 or newer to build the Mac app, or 20.12 or
-newer for the browser version.
-
 ### Mac app
 
 <img src="docs/icon.png" alt="The mekuri app icon: a big red eye with speed lines." width="160" align="right">
 
-```sh
-npm install
-npm run app
-```
+**[Download the latest release](https://github.com/neelbangera/mekuri/releases/latest)**
+for Macs with Apple silicon (M1 or newer) on macOS 13 or later.
 
-Drag `dist/mekuri.app` into Applications and open it. Press <kbd>⌘</kbd> <kbd>O</kbd>
-to choose a CBZ, a ZIP or a folder of images.
+1. Open the DMG and drag **mekuri** into **Applications**.
+2. Open it. macOS will say it can't check the app, because it isn't notarised by Apple.
+3. Go to **System Settings → Privacy & Security**, scroll down and press **Open Anyway**.
+   You only do this once.
+
+Then press <kbd>⌘</kbd> <kbd>O</kbd> to choose a CBZ, a ZIP or a folder of images.
 
 - Its own window and icon, with no terminal or browser.
 - Reopens your last book on the page you left.
 - Keeps recent books in the File menu.
 
-macOS asks for the camera the first time you use it. The app is about 250 MB and is
-signed only for the Mac that built it, so build it on each Mac you use.
+macOS asks for the camera the first time you use it.
+
+<details>
+<summary>Build it yourself</summary>
+
+You need [Node](https://nodejs.org) 22.12 or newer.
+
+```sh
+npm install
+npm run app   # dist/mekuri.app
+npm run dmg   # the same, packed into a DMG
+```
+
+</details>
 
 ### In your browser
 
-There is nothing to install or build.
+You need [Node](https://nodejs.org) 20.12 or newer. There is nothing to install or build.
 
 ```sh
 npm start
